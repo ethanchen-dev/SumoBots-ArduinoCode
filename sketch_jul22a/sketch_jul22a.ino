@@ -1,98 +1,186 @@
-// --- Ultrasonic Sensor Pins ---
-const int trigPin = 9;
-const int echoPin = 10;
+#include <Arduino.h>
 
-// --- Motor A (Left Motor) Pins ---
-const int motorADir = 4;   // Direction pin
-const int motorASpeed = 5; // PWM pin for speed (must be a PWM pin: 3, 5, 6, 9, 10, or 11)
+/*******************************************
+ * 1. MOTOR PIN DEFINITIONS
+ *******************************************/
 
-// --- Motor B (Right Motor) Pins ---
-const int motorBDir = 7;   // Direction pin
-const int motorBSpeed = 6; // PWM pin for speed
+// Right motor: L298N channel A
+const byte RIGHT_SPEED = 9;  // ENA
+const byte RIGHT_F = A0;     // IN1
+const byte RIGHT_R = A1;     // IN2
 
-// --- Variables & Thresholds ---
-const int detectionThreshold = 40; // Distance in cm to trigger attack
-const int searchSpeed = 150;       // Speed for spinning/searching (0-255)
-const int attackSpeed = 255;       // Full speed for pushing (0-255)
+// Left motor: L298N channel B
+const byte LEFT_SPEED = 10;  // ENB
+const byte LEFT_F = A2;      // IN3
+const byte LEFT_R = A3;      // IN4
+
+// Start slowly while testing.
+const byte DRIVE_SPEED = 150;
+
+
+/*******************************************
+ * 2. IR SENSOR PIN DEFINITIONS — NEW
+ *******************************************/
+
+const byte LEFT_IR = 2;
+const byte RIGHT_IR = 3;
+
+// Change this to HIGH if your sensors produce HIGH on white.
+const byte EDGE_STATE = LOW;
+
+
+/*******************************************
+ * 3. SETUP
+ *******************************************/
 
 void setup() {
-  // Initialize Serial Monitor for debugging
   Serial.begin(9600);
 
-  // Set sensor pins
-  pinMode(trigPin, OUTPUT);
-  pinMode(echoPin, INPUT);
+  // Configure motor pins.
+  pinMode(RIGHT_SPEED, OUTPUT);
+  pinMode(RIGHT_F, OUTPUT);
+  pinMode(RIGHT_R, OUTPUT);
 
-  // Set motor pins
-  pinMode(motorADir, OUTPUT);
-  pinMode(motorASpeed, OUTPUT);
-  pinMode(motorBDir, OUTPUT);
-  pinMode(motorBSpeed, OUTPUT);
+  pinMode(LEFT_SPEED, OUTPUT);
+  pinMode(LEFT_F, OUTPUT);
+  pinMode(LEFT_R, OUTPUT);
 
-  // Brief delay before the match starts (Safety requirement in most rules)
-  delay(3000); 
+  // Configure IR sensor pins — NEW.
+  pinMode(LEFT_IR, INPUT);
+  pinMode(RIGHT_IR, INPUT);
+
+  motorSTOP();
+
+  Serial.println("Waiting 5 seconds before starting...");
+  delay(5000);
+  Serial.println("Starting!");
 }
+
+
+/*******************************************
+ * 4. MAIN BEHAVIOUR — CHANGED
+ *******************************************/
 
 void loop() {
-  int distance = getDistance();
-  Serial.print("Distance: ");
-  Serial.println(distance);
+  bool leftEdge = leftEdgeDetected();
+  bool rightEdge = rightEdgeDetected();
 
-  // Basic AI Logic
-  if (distance > 0 && distance < detectionThreshold) {
-    // Opponent detected!
-    attack();
+  // Print readings for testing.
+  Serial.print("Left edge: ");
+  Serial.print(leftEdge);
+
+  Serial.print("  Right edge: ");
+  Serial.println(rightEdge);
+
+  // Boundary detection has highest priority.
+  if (leftEdge || rightEdge) {
+    escapeEdge(leftEdge, rightEdge);
   } else {
-    // No opponent seen, keep searching
-    search();
+    // No boundary detected, so rotate and search.
+    turnRight();
   }
-  
-  delay(50); // Small delay to stabilize sensor readings
+
+  delay(10);
 }
 
-// --- Helper Functions ---
 
-// Function to read distance from the HC-SR04
-int getDistance() {
-  digitalWrite(trigPin, LOW);
-  delayMicroseconds(2);
-  
-  digitalWrite(trigPin, HIGH);
-  delayMicroseconds(10);
-  digitalWrite(trigPin, LOW);
-  
-  long duration = pulseIn(echoPin, HIGH);
-  int distanceCm = duration * 0.034 / 2; // Speed of sound wave divided by 2 (go and back)
-  
-  // Handle out-of-bounds readings
-  if (distanceCm > 400 || distanceCm <= 0) {
-    return 999; 
+/*******************************************
+ * 5. SENSOR FUNCTIONS — NEW
+ *******************************************/
+
+bool leftEdgeDetected() {
+  return digitalRead(LEFT_IR) == EDGE_STATE;
+}
+
+bool rightEdgeDetected() {
+  return digitalRead(RIGHT_IR) == EDGE_STATE;
+}
+
+
+/*******************************************
+ * 6. MOTOR CONTROL FUNCTIONS
+ *******************************************/
+
+void setMotorSpeeds(byte rightSpeed, byte leftSpeed) {
+  analogWrite(RIGHT_SPEED, rightSpeed);
+  analogWrite(LEFT_SPEED, leftSpeed);
+}
+
+void motorSTOP() {
+  // Reset PWM as well as direction pins — CHANGED.
+  analogWrite(RIGHT_SPEED, 0);
+  analogWrite(LEFT_SPEED, 0);
+
+  digitalWrite(RIGHT_F, LOW);
+  digitalWrite(RIGHT_R, LOW);
+
+  digitalWrite(LEFT_F, LOW);
+  digitalWrite(LEFT_R, LOW);
+}
+
+void driveForward() {
+  digitalWrite(RIGHT_F, HIGH);
+  digitalWrite(RIGHT_R, LOW);
+
+  digitalWrite(LEFT_F, HIGH);
+  digitalWrite(LEFT_R, LOW);
+
+  setMotorSpeeds(DRIVE_SPEED, DRIVE_SPEED);
+}
+
+void driveBackward() {
+  digitalWrite(RIGHT_F, LOW);
+  digitalWrite(RIGHT_R, HIGH);
+
+  digitalWrite(LEFT_F, LOW);
+  digitalWrite(LEFT_R, HIGH);
+
+  setMotorSpeeds(DRIVE_SPEED, DRIVE_SPEED);
+}
+
+void turnRight() {
+  digitalWrite(RIGHT_F, LOW);
+  digitalWrite(RIGHT_R, HIGH);
+
+  digitalWrite(LEFT_F, HIGH);
+  digitalWrite(LEFT_R, LOW);
+
+  setMotorSpeeds(DRIVE_SPEED, DRIVE_SPEED);
+}
+
+void turnLeft() {
+  digitalWrite(RIGHT_F, HIGH);
+  digitalWrite(RIGHT_R, LOW);
+
+  digitalWrite(LEFT_F, LOW);
+  digitalWrite(LEFT_R, HIGH);
+
+  setMotorSpeeds(DRIVE_SPEED, DRIVE_SPEED);
+}
+
+
+/*******************************************
+ * 7. EDGE ESCAPE BEHAVIOUR — NEW
+ *******************************************/
+
+void escapeEdge(bool leftEdge, bool rightEdge) {
+  motorSTOP();
+  delay(50);
+
+  // Move away from the boundary.
+  driveBackward();
+  delay(300);
+
+  // Turn away from whichever sensor detected the edge.
+  if (leftEdge && !rightEdge) {
+    turnRight();
+  } else if (rightEdge && !leftEdge) {
+    turnLeft();
+  } else {
+    // Both sensors detected the boundary.
+    turnRight();
   }
-  return distanceCm;
-}
 
-// Function to spin in place to find the opponent
-void search() {
-  // Turn Left Motor Forward, Right Motor Backward (or vice versa)
-  digitalWrite(motorADir, HIGH);
-  digitalWrite(motorBDir, LOW);
-  
-  analogWrite(motorASpeed, searchSpeed);
-  analogWrite(motorBSpeed, searchSpeed);
-}
-
-// Function to charge forward at the opponent
-void attack() {
-  // Both motors forward
-  digitalWrite(motorADir, HIGH);
-  digitalWrite(motorBDir, HIGH);
-  
-  analogWrite(motorASpeed, attackSpeed);
-  analogWrite(motorBSpeed, attackSpeed);
-}
-
-// Function to completely stop (useful for edge detection if you add line sensors later)
-void stopMotors() {
-  analogWrite(motorASpeed, 0);
-  analogWrite(motorBSpeed, 0);
+  delay(300);
+  motorSTOP();
 }
